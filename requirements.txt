@@ -1,0 +1,27 @@
+# Core Deep Learning & Scientific Computing (tested on Python 3.11.9)
+torch>=2.1.0
+numpy>=1.26.0
+pandas>=2.1.0
+scipy>=1.11.0
+
+# Meteorological & HDF5 Data Processing
+xarray>=2024.1.0
+netCDF4>=1.6.5
+h5py>=3.10.0
+dask>=2024.1.0
+opencv-python>=4.8.0
+tqdm>=4.66.0
+
+# Visualization & Interactive Demo App
+matplotlib>=3.8.0
+seaborn>=0.13.0
+streamlit>=1.35.0
+folium>=0.16.0
+streamlit-folium>=0.20.0
+
+# Environment Management & Notebooks
+python-dotenv>=1.0.0
+jupyter>=1.0.0
+
+# Optional: Required only when re-downloading raw ERA5 data via src/data/download_era5.py
+cdsapi>=0.7.0

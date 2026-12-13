@@ -1,0 +1,38 @@
+# Python bytecode & caches
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.ipynb_checkpoints/
+
+# Virtual environments
+.venv/
+venv/
+env/
+ENV/
+
+# Environment secrets (commit .env.example, never .env)
+.env
+.env.local
+
+# Heavy raw & processed datasets (not tracked in Git; see README Setup)
+data/raw/*
+!data/raw/.gitkeep
+data/processed/*
+!data/processed/.gitkeep
+*.nc
+*.h5
+*.hdf5
+ibtracs.WP.list.v04r01.csv
+ibtracs_wp_clean_core.csv
+
+# Local / obsolete scratch files & agent metadata
+.agents/
+create_notebooks.py
+*.log
+
+# OS & IDE files
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
