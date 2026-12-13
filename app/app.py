@@ -1,12 +1,13 @@
+"""Interactive Streamlit + Folium demo displaying REAL U-TAE v2.0 2024 forecasts."""
+
 import os
 from pathlib import Path
-import streamlit as st
-import pandas as pd
-import numpy as np
+
 import folium
+import pandas as pd
+import streamlit as st
 from folium import DivIcon
 from streamlit_folium import st_folium
-import math
 
 try:
     from dotenv import load_dotenv
@@ -18,270 +19,248 @@ except ImportError:
 # CONFIG
 # =========================
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
-_env_csv = os.getenv("IBTRACS_CLEAN_CSV")
-_processed_csv = PROJECT_ROOT / "data" / "processed" / "ibtracs_wp_clean_core.csv"
-_sample_csv = PROJECT_ROOT / "data" / "sample" / "ibtracs_wp_clean_core_2021_2024.csv"
+PRED_CSV_PATH = Path(
+    os.getenv("TEST_PRED_CSV", PROJECT_ROOT / "data" / "sample" / "test_2024_predictions.csv")
+)
 
-if _env_csv and Path(_env_csv).exists():
-    CSV_PATH = Path(_env_csv)
-elif _processed_csv.exists():
-    CSV_PATH = _processed_csv
-else:
-    CSV_PATH = _sample_csv
-
-st.set_page_config(page_title="Typhoon Forecast Demo", layout="wide")
+st.set_page_config(page_title="Typhoon Trajectory Forecast (U-TAE v2.0)", layout="wide")
 
 
 # =========================
-# LOAD DATA (ONLY 2024 TEST)
+# LOAD REAL 2024 PREDICTIONS
 # =========================
 @st.cache_data
-def load_data():
-    df = pd.read_csv(CSV_PATH, low_memory=False)
-    
-    # Chuẩn hoá tên cột nếu dùng 
-    if "storm_id" in df.columns:
-        df = df.rename(columns={
-            "storm_id": "storm_id",
-            "storm_name": "storm_name",
-            "time": "time",
-            "lat": "lat",
-            "LON": "lon"
-        })
-        
-    # Parse time
-    df["time"] = pd.to_datetime(df["time"], format="mixed", errors="coerce")
-    
-    # Lấy TEST SET 2024
-    if "season" not in df.columns:
-        df["season"] = df["time"].dt.year
-        
-    df = df[df["season"] == 2024]
-    
-    df = df.dropna(subset=["storm_id", "lat", "lon", "time"])
-    df = df.sort_values(["storm_id", "time"]).reset_index(drop=True)
-    
+def load_predictions(csv_path: str) -> pd.DataFrame:
+    df = pd.read_csv(csv_path)
+    df["init_time"] = pd.to_datetime(df["init_time"])
+    df["target_time"] = pd.to_datetime(df["target_time"])
+    df = df.sort_values(["storm_id", "init_time", "lead_step"]).reset_index(drop=True)
     return df
 
-df = load_data()
 
-
-# =========================
-# UTILS
-# =========================
-def get_perpendicular_vector(lat1, lon1, lat2, lon2, radius_deg):
-    """Tính vector vuông góc với hướng di chuyển để vẽ Swath."""
-    d_lat = lat2 - lat1
-    d_lon = lon2 - lon1
-    
-    # Vector vuông góc
-    perp_lat = -d_lon
-    perp_lon = d_lat
-    
-    # Chuẩn hoá
-    length = math.sqrt(perp_lat**2 + perp_lon**2)
-    if length == 0:
-        return (radius_deg, 0)
-        
-    perp_lat = (perp_lat / length) * radius_deg
-    perp_lon = (perp_lon / length) * radius_deg
-    
-    return perp_lat, perp_lon
-
-
-# =========================
-# UI SIDEBAR
-# =========================
-st.sidebar.title("🌪 Cấu hình Mô phỏng")
-
-storms = df["storm_name"].unique()
-# Mặc định chọn bão YAGI nếu có
-default_index = list(storms).index("YAGI") if "YAGI" in storms else 0
-selected_storm = st.sidebar.selectbox("Chọn Cơn Bão (Năm 2024)", storms, index=default_index)
-
-storm_df = df[df["storm_name"] == selected_storm].reset_index(drop=True)
-
-max_idx = len(storm_df) - 1
-if max_idx < 5:
-    st.warning("Dữ liệu bão quá ngắn (cần ít nhất 6 bản ghi).")
+if not PRED_CSV_PATH.exists():
+    st.error(
+        f"Prediction file not found: `{PRED_CSV_PATH}`. "
+        "Run `python -m src.models.utae` to generate real 2024 test predictions."
+    )
     st.stop()
 
-# Chọn mốc hiện tại (phải có ít nhất 5 bản ghi quá khứ T=5)
-current_idx = st.sidebar.slider("Chọn Thời điểm hiện tại (Index)", min_value=4, max_value=max_idx - 1, value=min(20, max_idx - 1))
-
-current_time = storm_df.iloc[current_idx]["time"]
-st.sidebar.write(f"**Thời gian hiện tại:** {current_time.strftime('%d/%m/%Y %H:00')}")
-
-# =========================
-# EXTRACT DATA
-# =========================
-# Quá khứ: T=5 (hiện tại + 4 bước trước đó)
-past_df = storm_df.iloc[current_idx - 4 : current_idx + 1]
-
-# Tương lai: thực tế
-future_true_df = storm_df.iloc[current_idx : current_idx + 8] # Lấy khoảng 8 bước tương lai (1 ngày)
-if len(future_true_df) < 2:
-    future_true_df = storm_df.iloc[current_idx:]
-
-# =========================
-# FAKE PREDICTION (DỰ BÁO LỆCH ĐI)
-# =========================
-# Tạo đường dự báo lệch đi so với thực tế
-future_pred_lats = []
-future_pred_lons = []
-
-drift_lat = 0.0
-drift_lon = 0.0
-
-# Điểm hiện tại
-curr_lat = storm_df.iloc[current_idx]["lat"]
-curr_lon = storm_df.iloc[current_idx]["lon"]
-
-future_pred_lats.append(curr_lat)
-future_pred_lons.append(curr_lon)
-
-for i in range(1, len(future_true_df)):
-    row = future_true_df.iloc[i]
-    # Lệch cực kỳ nhẹ để nhìn tự nhiên (ví dụ lệch 0.03 độ / bước)
-    drift_lat += 0.04
-    drift_lon -= 0.02
-    future_pred_lats.append(row["lat"] + drift_lat)
-    future_pred_lons.append(row["lon"] + drift_lon)
-
-future_pred_times = future_true_df["time"].tolist()
+df = load_predictions(str(PRED_CSV_PATH))
+model_version = str(df["model_version"].iloc[0]) if "model_version" in df.columns else "utae_era5_ibtracs_v2.0"
 
 
 # =========================
-# MAP RENDERING
+# SIDEBAR CONTROLS
 # =========================
-st.title(f"Bản đồ Dự báo Quỹ đạo Bão: {selected_storm}")
-st.markdown("Mô phỏng bản tin thời tiết với dữ liệu test năm 2024. Đường rẽ nhánh thể hiện Quỹ đạo Thực tế (Ground Truth) vs Quỹ đạo Dự báo (Predicted).")
+st.sidebar.title("Typhoon Forecast Controls")
+st.sidebar.caption(f"Model: `{model_version}` (Held-out 2024 Test Set)")
 
+storm_labels = (
+    df[["storm_id", "storm_name"]]
+    .drop_duplicates()
+    .assign(label=lambda d: d["storm_name"] + " (" + d["storm_id"] + ")")
+)
+labels_list = storm_labels["label"].tolist()
+yagi_matches = [i for i, lbl in enumerate(labels_list) if lbl.startswith("YAGI ")]
+default_storm_idx = yagi_matches[0] if yagi_matches else 0
+
+selected_label = st.sidebar.selectbox("Select 2024 Typhoon (South China Sea)", labels_list, index=default_storm_idx)
+selected_sid = storm_labels.loc[storm_labels["label"] == selected_label, "storm_id"].iloc[0]
+selected_name = storm_labels.loc[storm_labels["label"] == selected_label, "storm_name"].iloc[0]
+
+storm_df = df[df["storm_id"] == selected_sid].copy()
+init_times = sorted(storm_df["init_time"].unique())
+
+if len(init_times) == 1:
+    selected_init_idx = 0
+else:
+    selected_init_idx = st.sidebar.slider(
+        "Forecast Initialization Window (UTC)",
+        min_value=0,
+        max_value=len(init_times) - 1,
+        value=min(len(init_times) // 2, len(init_times) - 1),
+    )
+
+selected_init_time = pd.Timestamp(init_times[selected_init_idx])
+show_persistence = st.sidebar.checkbox("Show Persistence Baseline", value=True)
+show_labels = st.sidebar.checkbox("Show Timestamp Labels", value=True)
+
+st.sidebar.markdown("---")
+st.sidebar.markdown(f"**Init Time (T0):** {selected_init_time.strftime('%Y-%m-%d %H:%M UTC')}")
+st.sidebar.markdown(f"**Available Windows:** {len(init_times)}")
+st.sidebar.markdown("**Forecast Horizon:** +6h to +36h (6 steps)")
+
+# Extract window slice (6 forecast steps)
+win_df = storm_df[storm_df["init_time"] == selected_init_time].sort_values("lead_step").reset_index(drop=True)
+
+past_times = [pd.Timestamp(t) for t in win_df["past_times"].iloc[0].split("|")]
+past_lats = [float(v) for v in win_df["past_lats"].iloc[0].split("|")]
+past_lons = [float(v) for v in win_df["past_lons"].iloc[0].split("|")]
+
+curr_lat = float(win_df["init_lat"].iloc[0])
+curr_lon = float(win_df["init_lon"].iloc[0])
+
+# =========================
+# HEADER & METRIC CARDS
+# =========================
+st.title(f"Typhoon Trajectory Forecast: {selected_name} (2024 Test Set)")
+st.markdown(
+    f"Real inference outputs from **{model_version}** trained on 2021–2023 ERA5 + IBTrACS data "
+    "and evaluated on the held-out 2024 season (no simulated/mock predictions)."
+)
+
+win_utae_mean = float(win_df["utae_error_km"].mean())
+win_pers_mean = float(win_df["persistence_error_km"].mean())
+win_diff = win_pers_mean - win_utae_mean
+err_24h = float(win_df.loc[win_df["lead_hours"] == 24, "utae_error_km"].iloc[0])
+err_36h = float(win_df.loc[win_df["lead_hours"] == 36, "utae_error_km"].iloc[0])
+
+m1, m2, m3, m4 = st.columns(4)
+m1.metric("Window Mean Error (U-TAE)", f"{win_utae_mean:.1f} km", f"{-win_diff:+.1f} km vs Baseline", delta_color="inverse")
+m2.metric("Persistence Baseline Mean", f"{win_pers_mean:.1f} km")
+m3.metric("+24h Error (U-TAE)", f"{err_24h:.1f} km")
+m4.metric("+36h Error (U-TAE)", f"{err_36h:.1f} km")
+
+
+# =========================
+# FOLIUM MAP
+# =========================
 m = folium.Map(location=[curr_lat, curr_lon], zoom_start=6, tiles="CartoDB positron")
 
-# 1. Vẽ Vùng Dự Báo (Swath / Cone of Uncertainty)
-cone_points_left = []
-cone_points_right = []
-radius_deg = 0.3 # Bán kính ban đầu
+# 1. Past Track (T=5)
+past_coords = list(zip(past_lats, past_lons))
+folium.PolyLine(past_coords, color="#111111", weight=3, opacity=0.9, tooltip="Observed Past Track (T=5)").add_to(m)
 
-for i in range(len(future_pred_lats)):
-    lat = future_pred_lats[i]
-    lon = future_pred_lons[i]
-    
-    if i < len(future_pred_lats) - 1:
-        next_lat = future_pred_lats[i+1]
-        next_lon = future_pred_lons[i+1]
-    else:
-        # Nếu là điểm cuối, lấy hướng của điểm trước đó
-        next_lat = lat + (lat - future_pred_lats[i-1])
-        next_lon = lon + (lon - future_pred_lons[i-1])
-        
-    p_lat, p_lon = get_perpendicular_vector(lat, lon, next_lat, next_lon, radius_deg)
-    
-    cone_points_left.append([lat + p_lat, lon + p_lon])
-    cone_points_right.append([lat - p_lat, lon - p_lon])
-    
-    radius_deg += 0.25 # Nở rộng dần
-
-swath_polygon = [ [curr_lat, curr_lon] ] + cone_points_left + cone_points_right[::-1] + [ [curr_lat, curr_lon] ]
-
-
-# 2. Vẽ Quỹ đạo Quá khứ (T=5)
-past_coords = list(zip(past_df["lat"], past_df["lon"]))
-folium.PolyLine(past_coords, color="black", weight=2, opacity=0.8).add_to(m)
-
-for _, row in past_df.iterrows():
-    # Icon tâm bão (đen)
-    folium.CircleMarker(
-        location=[row["lat"], row["lon"]],
-        radius=4,
-        color="black",
-        fill=True,
-        fill_color="black",
-        fill_opacity=1
-    ).add_to(m)
-    
-    # Nhãn ngày giờ
-    time_str = row["time"].strftime("%d/%m - %Hh")
-    folium.map.Marker(
-        [row["lat"] + 0.3, row["lon"]],
-        icon=DivIcon(
-            icon_size=(150,36),
-            icon_anchor=(0,0),
-            html=f'<div style="font-size: 9pt; color: blue; font-weight: bold;">{time_str}</div>',
-        )
-    ).add_to(m)
-
-
-# 3. Vẽ Quỹ đạo Thực Tế (Ground Truth)
-true_coords = list(zip(future_true_df["lat"], future_true_df["lon"]))
-folium.PolyLine(true_coords, color="black", weight=2, dash_array="5, 5", opacity=0.6).add_to(m)
-
-for _, row in future_true_df.iloc[1:].iterrows():
-    folium.CircleMarker(
-        location=[row["lat"], row["lon"]],
-        radius=3,
-        color="black",
-        fill=True,
-        fill_color="white",
-        fill_opacity=1
-    ).add_to(m)
-
-
-# 4. Vẽ Quỹ đạo Dự báo (Fake Prediction)
-pred_coords = list(zip(future_pred_lats, future_pred_lons))
-folium.PolyLine(pred_coords, color="red", weight=2, opacity=0.8).add_to(m)
-
-for i in range(1, len(future_pred_lats)):
-    lat = future_pred_lats[i]
-    lon = future_pred_lons[i]
-    time_str = future_pred_times[i].strftime("%d/%m - %Hh")
-    
-    # Icon tâm bão (đỏ)
+for t_pt, lat, lon in zip(past_times, past_lats, past_lons):
     folium.CircleMarker(
         location=[lat, lon],
         radius=4,
-        color="red",
+        color="#111111",
         fill=True,
-        fill_color="red",
-        fill_opacity=1
+        fill_color="#111111",
+        fill_opacity=1.0,
+        tooltip=f"Past {t_pt.strftime('%d/%m %H:%M UTC')} ({lat:.2f}N, {lon:.2f}E)",
     ).add_to(m)
-    
-    # Nhãn thời gian cho dự báo
-    folium.map.Marker(
-        [lat + 0.3, lon],
-        icon=DivIcon(
-            icon_size=(150,36),
-            icon_anchor=(0,0),
-            html=f'<div style="font-size: 9pt; color: red; font-weight: bold;">{time_str}</div>',
-        )
+    if show_labels:
+        folium.map.Marker(
+            [lat + 0.25, lon],
+            icon=DivIcon(
+                icon_size=(120, 24),
+                icon_anchor=(0, 0),
+                html=f'<div style="font-size: 8.5pt; color: #111111; font-weight: bold;">{t_pt.strftime("%d/%m %Hh")}</div>',
+            ),
+        ).add_to(m)
+
+# 2. Ground Truth Future Track (+6h..+36h)
+true_coords = [(curr_lat, curr_lon)] + list(zip(win_df["true_lat"], win_df["true_lon"]))
+folium.PolyLine(true_coords, color="#1f77b4", weight=3, dash_array="6, 6", opacity=0.85, tooltip="IBTrACS Ground Truth").add_to(m)
+
+for _, row in win_df.iterrows():
+    folium.CircleMarker(
+        location=[row["true_lat"], row["true_lon"]],
+        radius=4,
+        color="#1f77b4",
+        fill=True,
+        fill_color="white",
+        fill_opacity=1.0,
+        tooltip=(
+            f"Ground Truth +{int(row['lead_hours'])}h "
+            f"({row['target_time'].strftime('%d/%m %H:%M UTC')}): "
+            f"{row['true_lat']:.2f}N, {row['true_lon']:.2f}E"
+        ),
     ).add_to(m)
 
+# 3. Persistence Baseline (Optional)
+if show_persistence:
+    pers_coords = [(curr_lat, curr_lon)] + list(zip(win_df["persistence_lat"], win_df["persistence_lon"]))
+    folium.PolyLine(pers_coords, color="#ff7f0e", weight=2, dash_array="3, 6", opacity=0.8, tooltip="Persistence Baseline").add_to(m)
+    for _, row in win_df.iterrows():
+        folium.CircleMarker(
+            location=[row["persistence_lat"], row["persistence_lon"]],
+            radius=3,
+            color="#ff7f0e",
+            fill=True,
+            fill_color="#ff7f0e",
+            fill_opacity=0.8,
+            tooltip=f"Persistence +{int(row['lead_hours'])}h | Error: {row['persistence_error_km']:.1f} km",
+        ).add_to(m)
 
-# 5. Marker Điểm hiện tại (Current Point)
+# 4. Real U-TAE v2.0 Predicted Track
+pred_coords = [(curr_lat, curr_lon)] + list(zip(win_df["pred_lat"], win_df["pred_lon"]))
+folium.PolyLine(pred_coords, color="#d62728", weight=3, opacity=0.95, tooltip="U-TAE v2.0 Forecast").add_to(m)
+
+for _, row in win_df.iterrows():
+    folium.CircleMarker(
+        location=[row["pred_lat"], row["pred_lon"]],
+        radius=4.5,
+        color="#d62728",
+        fill=True,
+        fill_color="#d62728",
+        fill_opacity=1.0,
+        tooltip=(
+            f"U-TAE +{int(row['lead_hours'])}h ({row['target_time'].strftime('%d/%m %H:%M UTC')}) | "
+            f"Pred: ({row['pred_lat']:.2f}N, {row['pred_lon']:.2f}E) | "
+            f"Error: {row['utae_error_km']:.1f} km"
+        ),
+    ).add_to(m)
+    if show_labels:
+        folium.map.Marker(
+            [row["pred_lat"] - 0.35, row["pred_lon"]],
+            icon=DivIcon(
+                icon_size=(140, 24),
+                icon_anchor=(0, 0),
+                html=(
+                    f'<div style="font-size: 8.5pt; color: #d62728; font-weight: bold;">'
+                    f'+{int(row["lead_hours"])}h ({row["utae_error_km"]:.0f}km)</div>'
+                ),
+            ),
+        ).add_to(m)
+
+# 5. Forecast Initialization Marker (T0)
 folium.Marker(
     location=[curr_lat, curr_lon],
-    icon=folium.Icon(color='red', icon='info-sign'),
-    tooltip="Vị trí hiện tại"
+    icon=folium.Icon(color="red", icon="info-sign"),
+    tooltip=f"Init Point T0: {selected_init_time.strftime('%Y-%m-%d %H:%M UTC')}",
 ).add_to(m)
 
-# Show map
-st_folium(m, width=1200, height=700)
+st_folium(m, width=1200, height=620)
 
 
 # =========================
-# CHÚ THÍCH (LEGEND) & BẢNG SỐ LIỆU
+# LEGEND & FORECAST TABLE
 # =========================
-col1, col2 = st.columns([1, 2])
+col1, col2 = st.columns([1, 2.5])
 
 with col1:
-    st.markdown("### Chú thích")
-    st.markdown("🟢 ⚫ **Đường đen liền:** Quỹ đạo đã qua (T=5)")
-    st.markdown("🟢 ⚪ **Đường đen đứt nét:** Quỹ đạo thực tế tương lai (Ground Truth)")
-    st.markdown("🔴 🔴 **Đường đỏ liền:** Quỹ đạo dự báo của mô hình (Prediction)")
+    st.subheader("Legend")
+    st.markdown("- **Solid Black:** Observed Past Track (`T=5`, 30h)")
+    st.markdown("- **Dashed Blue:** IBTrACS Ground Truth (`+6h..+36h`)")
+    st.markdown("- **Solid Red:** Real U-TAE v2.0 Forecast (`+6h..+36h`)")
+    st.markdown("- **Dotted Orange:** Persistence Baseline")
 
 with col2:
-    st.markdown("### Dữ liệu thời điểm hiện tại")
-    curr_data = past_df.tail(1).copy()
-    curr_data["time"] = curr_data["time"].dt.strftime("%Y-%m-%d %H:%M")
-    st.dataframe(curr_data[["storm_id", "storm_name", "time", "lat", "lon"]], hide_index=True)
+    st.subheader("Forecast Error Table (Real U-TAE v2.0 Output)")
+    table_df = win_df[
+        [
+            "lead_hours",
+            "target_time",
+            "true_lat",
+            "true_lon",
+            "pred_lat",
+            "pred_lon",
+            "utae_error_km",
+            "persistence_error_km",
+        ]
+    ].copy()
+    table_df["target_time"] = table_df["target_time"].dt.strftime("%Y-%m-%d %H:%M")
+    table_df.columns = [
+        "Lead (h)",
+        "Target Time (UTC)",
+        "True Lat",
+        "True Lon",
+        "U-TAE Lat",
+        "U-TAE Lon",
+        "U-TAE Err (km)",
+        "Persistence Err (km)",
+    ]
+    st.dataframe(table_df, hide_index=True, use_container_width=True)

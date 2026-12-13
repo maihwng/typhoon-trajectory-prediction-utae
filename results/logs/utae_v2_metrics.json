@@ -1,0 +1,64 @@
+{
+  "model_version": "utae_era5_ibtracs_v2.0",
+  "parameters": 71906,
+  "best_epoch": 12,
+  "split": {
+    "train_samples": 228,
+    "train_storms": 20,
+    "val_samples": 64,
+    "val_storms": 5,
+    "test_2024_samples": 130,
+    "test_2024_storms": 11
+  },
+  "val_best_mean_km": 113.455,
+  "test_2024_utae": {
+    "mean_km": 136.856,
+    "median_km": 101.298,
+    "std_km": 117.101,
+    "mae_lat_deg": 0.6821,
+    "mae_lon_deg": 0.9258,
+    "rmse_lat_deg": 1.0003,
+    "rmse_lon_deg": 1.3425,
+    "per_step_mean_km": [
+      31.42,
+      69.26,
+      108.29,
+      151.78,
+      202.43,
+      257.95
+    ],
+    "per_step_median_km": [
+      27.82,
+      61.58,
+      102.76,
+      141.48,
+      208.36,
+      245.49
+    ]
+  },
+  "test_2024_persistence": {
+    "mean_km": 146.058,
+    "median_km": 108.41,
+    "std_km": 127.746,
+    "mae_lat_deg": 0.775,
+    "mae_lon_deg": 0.9585,
+    "rmse_lat_deg": 1.1311,
+    "rmse_lon_deg": 1.4008,
+    "per_step_mean_km": [
+      31.04,
+      68.79,
+      111.77,
+      162.0,
+      220.16,
+      282.6
+    ],
+    "per_step_median_km": [
+      30.57,
+      60.41,
+      97.17,
+      149.39,
+      210.3,
+      274.75
+    ]
+  }
+}

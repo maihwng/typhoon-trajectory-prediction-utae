@@ -32,10 +32,9 @@ def main():
             "Download ERA5 data via `python src/data/download_era5.py` first."
         )
     try:
-        rel_path = os.path.relpath(nc_path)
-    except ValueError:
-        rel_path = str(nc_path)
-    ds = xr.open_dataset(rel_path, engine="netcdf4")
+        ds = xr.open_dataset(nc_path, engine="h5netcdf")
+    except Exception:
+        ds = xr.open_dataset(nc_path, engine="netcdf4")
     print(ds)
 
 
