@@ -125,13 +125,29 @@ m4.metric("+36h Error (U-TAE)", f"{err_36h:.1f} km")
 # =========================
 # FOLIUM MAP
 # =========================
-m = folium.Map(location=[curr_lat, curr_lon], zoom_start=6, tiles="CartoDB positron")
+m = folium.Map(location=[curr_lat, curr_lon], zoom_start=6, tiles="OpenStreetMap")
+
+# Add free backup basemap layers (no API key required)
+folium.TileLayer(
+    tiles="https://server.arcgisonline.com/ArcGIS/rest/services/World_Topo_Map/MapServer/tile/{z}/{y}/{x}",
+    attr="Tiles &copy; Esri",
+    name="Esri Topographic",
+    overlay=False,
+    control=True,
+).add_to(m)
+folium.TileLayer(
+    tiles="https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}",
+    attr="Tiles &copy; Esri",
+    name="Esri Satellite",
+    overlay=False,
+    control=True,
+).add_to(m)
 
 # 1. Past Track (T=5)
 past_coords = list(zip(past_lats, past_lons))
 folium.PolyLine(past_coords, color="#111111", weight=3, opacity=0.9, tooltip="Observed Past Track (T=5)").add_to(m)
 
-for t_pt, lat, lon in zip(past_times, past_lats, past_lons):
+for idx_p, (t_pt, lat, lon) in enumerate(zip(past_times, past_lats, past_lons)):
     folium.CircleMarker(
         location=[lat, lon],
         radius=4,
@@ -141,13 +157,18 @@ for t_pt, lat, lon in zip(past_times, past_lats, past_lons):
         fill_opacity=1.0,
         tooltip=f"Past {t_pt.strftime('%d/%m %H:%M UTC')} ({lat:.2f}N, {lon:.2f}E)",
     ).add_to(m)
-    if show_labels:
+    if show_labels and idx_p == 0:
         folium.map.Marker(
-            [lat + 0.25, lon],
+            [lat + 0.35, lon],
             icon=DivIcon(
-                icon_size=(120, 24),
-                icon_anchor=(0, 0),
-                html=f'<div style="font-size: 8.5pt; color: #111111; font-weight: bold;">{t_pt.strftime("%d/%m %Hh")}</div>',
+                icon_size=(110, 22),
+                icon_anchor=(55, 11),
+                html=(
+                    '<div style="display:inline-block; background:rgba(255,255,255,0.88); '
+                    'border:1px solid #333; border-radius:4px; padding:1px 5px; '
+                    'font-size:8pt; color:#111; font-weight:bold; white-space:nowrap;">'
+                    f'{t_pt.strftime("%d/%m %Hh")} (T-24h)</div>'
+                ),
             ),
         ).add_to(m)
 
@@ -190,6 +211,7 @@ pred_coords = [(curr_lat, curr_lon)] + list(zip(win_df["pred_lat"], win_df["pred
 folium.PolyLine(pred_coords, color="#d62728", weight=3, opacity=0.95, tooltip="U-TAE v2.0 Forecast").add_to(m)
 
 for _, row in win_df.iterrows():
+    lead_h = int(row["lead_hours"])
     folium.CircleMarker(
         location=[row["pred_lat"], row["pred_lon"]],
         radius=4.5,
@@ -198,20 +220,23 @@ for _, row in win_df.iterrows():
         fill_color="#d62728",
         fill_opacity=1.0,
         tooltip=(
-            f"U-TAE +{int(row['lead_hours'])}h ({row['target_time'].strftime('%d/%m %H:%M UTC')}) | "
+            f"U-TAE +{lead_h}h ({row['target_time'].strftime('%d/%m %H:%M UTC')}) | "
             f"Pred: ({row['pred_lat']:.2f}N, {row['pred_lon']:.2f}E) | "
             f"Error: {row['utae_error_km']:.1f} km"
         ),
     ).add_to(m)
-    if show_labels:
+    if show_labels and lead_h in (12, 24, 36):
+        lat_offset = -0.45 if lead_h != 24 else 0.45
         folium.map.Marker(
-            [row["pred_lat"] - 0.35, row["pred_lon"]],
+            [row["pred_lat"] + lat_offset, row["pred_lon"]],
             icon=DivIcon(
-                icon_size=(140, 24),
-                icon_anchor=(0, 0),
+                icon_size=(110, 22),
+                icon_anchor=(55, 11),
                 html=(
-                    f'<div style="font-size: 8.5pt; color: #d62728; font-weight: bold;">'
-                    f'+{int(row["lead_hours"])}h ({row["utae_error_km"]:.0f}km)</div>'
+                    '<div style="display:inline-block; background:rgba(255,255,255,0.9); '
+                    'border:1px solid #d62728; border-radius:4px; padding:1px 5px; '
+                    'font-size:8pt; color:#b71c1c; font-weight:bold; white-space:nowrap;">'
+                    f'+{lead_h}h ({row["utae_error_km"]:.0f}km)</div>'
                 ),
             ),
         ).add_to(m)
@@ -222,6 +247,17 @@ folium.Marker(
     icon=folium.Icon(color="red", icon="info-sign"),
     tooltip=f"Init Point T0: {selected_init_time.strftime('%Y-%m-%d %H:%M UTC')}",
 ).add_to(m)
+
+# Fit bounds cleanly around all displayed points with padding
+all_pts = past_coords + true_coords + pred_coords
+if show_persistence:
+    all_pts = all_pts + pers_coords
+min_lat = min(p[0] for p in all_pts) - 2.0
+max_lat = max(p[0] for p in all_pts) + 2.0
+min_lon = min(p[1] for p in all_pts) - 2.5
+max_lon = max(p[1] for p in all_pts) + 2.5
+m.fit_bounds([[min_lat, min_lon], [max_lat, max_lon]])
+folium.LayerControl().add_to(m)
 
 st_folium(m, width=1200, height=620)
 
